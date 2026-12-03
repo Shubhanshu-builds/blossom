@@ -1,0 +1,73 @@
+name: Build NOVA Windows App
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Verify syntax and run unit tests
+        run: |
+          python -m compileall -q core interface utils main.py
+          python -m unittest discover -s tests -v
+
+      - name: Download libmpv for Windows (x64)
+        shell: pwsh
+        run: |
+          $headers = @{ "User-Agent" = "NOVA-Builder" }
+          if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $($env:GITHUB_TOKEN)" }
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
+          $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-(?!v3).*\.7z$' } | Select-Object -First 1
+          if (-not $asset) {
+            $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64.*\.7z$' } | Select-Object -First 1
+          }
+          if (-not $asset) {
+            throw "Could not find mpv-dev-x86_64 release asset."
+          }
+          Write-Host "Downloading $($asset.name)..."
+          New-Item -ItemType Directory -Force -Path "vendor/mpv" | Out-Null
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "vendor/mpv-dev.7z"
+          7z x "vendor/mpv-dev.7z" -o"vendor/mpv" -y | Out-Null
+          $dlls = Get-ChildItem -Path "vendor/mpv" -Recurse -Filter "*.dll"
+          if ($dlls.Count -eq 0) {
+            throw "No DLLs extracted from mpv-dev archive."
+          }
+          Write-Host "Found DLLs: $($dlls.Name -join ', ')"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build NOVA.exe with PyInstaller
+        run: pyinstaller --clean --noconfirm NOVA.spec
+
+      - name: Upload NOVA.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Windows-x64
+          path: dist/NOVA.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/NOVA.exe
