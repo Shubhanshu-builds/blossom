@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QEasingCurve, QPropertyAnimation, QTimer, Qt
+from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
-    QGraphicsOpacityEffect,
     QLabel,
     QMainWindow,
     QWidget,
@@ -48,17 +48,19 @@ class NovaMainWindow(QMainWindow):
 
     def __init__(self, initial_file: str | None = None) -> None:
         super().__init__()
+        self.setObjectName("NovaMainWindow")
         self.setWindowTitle("NOVA")
         self.setWindowFlags(
             Qt.WindowType.Window
             | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowMinMaxButtonsHint
         )
-        self.resize(1120, 640)
-        self.setMinimumSize(640, 380)
+        self.resize(1280, 720)
+        self.setMinimumSize(640, 360)
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
-        self.setStyleSheet("background-color: #090B10;")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setStyleSheet("QMainWindow#NovaMainWindow { background-color: #000000; }")
 
         self.storage = NovaStorage()
         self.engine = NovaMpvEngine(self)
@@ -67,6 +69,7 @@ class NovaMainWindow(QMainWindow):
 
         # Central container holding video surface + floating overlays
         self._root = QWidget(self)
+        self._root.setStyleSheet("background: transparent;")
         self._root.setMouseTracking(True)
         self.setCentralWidget(self._root)
 
@@ -81,30 +84,15 @@ class NovaMainWindow(QMainWindow):
         self._osd_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._osd_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._osd_label.setStyleSheet(
-            "background-color: rgba(16, 19, 26, 205); color: #F5F7FA;"
-            "border: 1px solid rgba(255,255,255,34); border-radius: 10px;"
+            "background-color: rgba(16, 19, 26, 220); color: #F5F7FA;"
+            "border: 1px solid rgba(255,255,255,36); border-radius: 10px;"
             "padding: 6px 14px; font-size: 13px; font-weight: 500;"
         )
         self._osd_label.hide()
 
-        # Opacity fade effects for auto-hiding overlays
-        self._top_opacity = QGraphicsOpacityEffect(self.top_bar)
-        self._top_opacity.setOpacity(1.0)
-        self.top_bar.setGraphicsEffect(self._top_opacity)
-
-        self._bottom_opacity = QGraphicsOpacityEffect(self.bottom_bar)
-        self._bottom_opacity.setOpacity(1.0)
-        self.bottom_bar.setGraphicsEffect(self._bottom_opacity)
-
-        self._top_anim = QPropertyAnimation(self._top_opacity, b"opacity", self)
-        self._bottom_anim = QPropertyAnimation(self._bottom_opacity, b"opacity", self)
-        for anim in (self._top_anim, self._bottom_anim):
-            anim.setDuration(220)
-            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._top_anim.finished.connect(self._on_fade_finished)
-
-        self._sub_popup = SubtitlePopup(self.engine, self)
-        self._settings_popup = SettingsPopup(self.engine, self)
+        # In-window overlay panels (reliable dark background & smooth scrolling over OpenGL)
+        self._sub_popup = SubtitlePopup(self.engine, self._root)
+        self._settings_popup = SettingsPopup(self.engine, self._root)
 
         self._controls_visible = True
         self._pip_active = False
@@ -123,7 +111,7 @@ class NovaMainWindow(QMainWindow):
         self._osd_timer.timeout.connect(self._osd_label.hide)
 
         self._sample_timer = QTimer(self)
-        self._sample_timer.setInterval(750)
+        self._sample_timer.setInterval(800)
         self._sample_timer.timeout.connect(self.video_widget.sample_ambient)
 
         self._ambient_anim_timer = QTimer(self)
@@ -139,7 +127,11 @@ class NovaMainWindow(QMainWindow):
         self._connect_signals()
         self._refresh_recent()
         self._layout_overlays()
-        self.installEventFilter(self)
+
+        self._root.installEventFilter(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
         if initial_file and Path(initial_file).is_file():
             QTimer.singleShot(120, lambda: self.open_path(initial_file))
@@ -200,7 +192,7 @@ class NovaMainWindow(QMainWindow):
         self.bottom_bar.seek_bar.hover_ended.connect(self._on_seek_hover_end)
         self.thumbnails.thumbnail_updated.connect(self._on_thumbnail_ready)
 
-        # Popups
+        # Panels
         self._sub_popup.load_external_requested.connect(self.open_subtitle_dialog)
         self._sub_popup.closed.connect(self._reset_hide_timer)
         self._settings_popup.load_external_audio_requested.connect(self.open_audio_dialog)
@@ -221,6 +213,8 @@ class NovaMainWindow(QMainWindow):
 
     def _layout_overlays(self) -> None:
         w, h = self._root.width(), self._root.height()
+        if w <= 0 or h <= 0:
+            w, h = self.width(), self.height()
         self.video_widget.setGeometry(0, 0, w, h)
         self.welcome.setGeometry(0, 0, w, h)
         self.top_bar.setGeometry(0, 0, w, self.top_bar.height())
@@ -234,6 +228,11 @@ class NovaMainWindow(QMainWindow):
         if self._osd_label.isVisible():
             self._osd_label.adjustSize()
             self._osd_label.move((w - self._osd_label.width()) // 2, self.top_bar.height() + 16)
+
+        if self._sub_popup.isVisible():
+            self._sub_popup.show_above(self.bottom_bar.cc_btn)
+        if self._settings_popup.isVisible():
+            self._settings_popup.show_above(self.bottom_bar.settings_btn)
 
     # ── File Loading & Resume ────────────────────────────────────────
 
@@ -271,6 +270,7 @@ class NovaMainWindow(QMainWindow):
             self.engine.load_external_audio(path)
 
     def open_path(self, path: str) -> None:
+        self._close_panels()
         self._save_current_position()
         self.resume_banner.hide()
         saved_pos = self.storage.get_resume_position(path)
@@ -278,21 +278,25 @@ class NovaMainWindow(QMainWindow):
         self.welcome.hide()
         self.top_bar.set_title(Path(path).name)
         self.thumbnails.set_file(path)
+        self.bottom_bar.set_paused(False)
         self.engine.load_file(path)
 
         if saved_pos is not None:
             self.resume_banner.ask(saved_pos)
             self._layout_overlays()
         self._show_controls()
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _on_file_loaded(self, path: str) -> None:
         self._sample_timer.start()
         self._save_timer.start()
+        self.bottom_bar.set_paused(self.engine.is_paused())
         pos, dur = self.engine.get_position_and_duration()
         self.storage.save_position(path, pos, dur)
         self._refresh_recent()
 
     def _on_stopped(self) -> None:
+        self._close_panels()
         self._save_current_position()
         self._sample_timer.stop()
         self._save_timer.stop()
@@ -302,7 +306,9 @@ class NovaMainWindow(QMainWindow):
         self.top_bar.set_title(None)
         self.bottom_bar.update_time(0.0, 0.0)
         self.bottom_bar.set_paused(True)
-        self.bottom_bar.set_ambient_color(self.ambient.reset())
+        reset_c = self.ambient.reset()
+        self.bottom_bar.set_ambient_color(reset_c)
+        self.top_bar.set_ambient_color(reset_c)
         self.welcome.show()
         self._refresh_recent()
         self._show_controls()
@@ -345,6 +351,7 @@ class NovaMainWindow(QMainWindow):
         color, changed = self.ambient.step(0.033, tau_seconds=0.95)
         if changed:
             self.bottom_bar.set_ambient_color(color)
+            self.top_bar.set_ambient_color(color)
 
     # ── Hover Thumbnail Preview ──────────────────────────────────────
 
@@ -371,13 +378,25 @@ class NovaMainWindow(QMainWindow):
             _, dur = self.engine.get_position_and_duration()
             self.preview_card.set_preview(self._last_hover_sec, dur, image)
 
-    # ── Popups & Dialogs ─────────────────────────────────────────────
+    # ── Panels & Dialogs ─────────────────────────────────────────────
+
+    def _close_panels(self) -> None:
+        self._sub_popup.close_panel()
+        self._settings_popup.close_panel()
 
     def _open_subtitle_popup(self) -> None:
+        if self._sub_popup.isVisible():
+            self._sub_popup.close_panel()
+            return
+        self._settings_popup.close_panel()
         self._sub_popup.refresh()
         self._sub_popup.show_above(self.bottom_bar.cc_btn)
 
     def _open_settings_popup(self) -> None:
+        if self._settings_popup.isVisible():
+            self._settings_popup.close_panel()
+            return
+        self._sub_popup.close_panel()
         self._settings_popup.refresh()
         self._settings_popup.show_above(self.bottom_bar.settings_btn)
 
@@ -426,8 +445,7 @@ class NovaMainWindow(QMainWindow):
 
     def toggle_pip(self) -> None:
         self._pip_active = not self._pip_active
-        was_fs = self.isFullScreen()
-        if was_fs:
+        if self.isFullScreen():
             self.showNormal()
             self.bottom_bar.set_fullscreen(False)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self._pip_active)
@@ -447,7 +465,8 @@ class NovaMainWindow(QMainWindow):
             self._controls_visible = True
             self.top_bar.show()
             self.bottom_bar.show()
-            self._animate_opacity(1.0)
+            self.top_bar.raise_()
+            self.bottom_bar.raise_()
         self._reset_hide_timer()
 
     def _reset_hide_timer(self) -> None:
@@ -467,28 +486,83 @@ class NovaMainWindow(QMainWindow):
             return
         if self._controls_visible:
             self._controls_visible = False
-            self._animate_opacity(0.0)
+            self.top_bar.hide()
+            self.bottom_bar.hide()
             if self.isFullScreen():
                 self.setCursor(Qt.CursorShape.BlankCursor)
                 self.video_widget.setCursor(Qt.CursorShape.BlankCursor)
 
-    def _animate_opacity(self, target: float) -> None:
-        for anim, eff in ((self._top_anim, self._top_opacity), (self._bottom_anim, self._bottom_opacity)):
-            anim.stop()
-            anim.setStartValue(eff.opacity())
-            anim.setEndValue(target)
-            anim.start()
+    # ── Events: Global Keys, Mouse, Resize Edges, Wheel, Drag-Drop ───
 
-    def _on_fade_finished(self) -> None:
-        if not self._controls_visible:
-            self.top_bar.hide()
-            self.bottom_bar.hide()
+    def _handle_key_action(self, action: str) -> None:
+        self._show_controls()
+        handlers = {
+            "open_file": self.open_file_dialog,
+            "toggle_pip": self.toggle_pip,
+            "toggle_play": self.engine.toggle_play,
+            "stop": self.engine.stop,
+            "seek_back_5": lambda: self.engine.seek_relative(-5),
+            "seek_fwd_5": lambda: self.engine.seek_relative(5),
+            "seek_back_10": lambda: self.engine.seek_relative(-10),
+            "seek_fwd_10": lambda: self.engine.seek_relative(10),
+            "volume_up": lambda: self.engine.adjust_volume(5),
+            "volume_down": lambda: self.engine.adjust_volume(-5),
+            "toggle_mute": self.engine.toggle_mute,
+            "toggle_fullscreen": self.toggle_fullscreen,
+            "escape": self._on_escape,
+            "speed_down": lambda: self.engine.adjust_speed(-0.25),
+            "speed_up": lambda: self.engine.adjust_speed(0.25),
+            "speed_reset": lambda: self.engine.set_speed(1.0),
+            "frame_forward": lambda: self.engine.frame_step(1),
+            "frame_backward": lambda: self.engine.frame_step(-1),
+            "ab_repeat": self.engine.cycle_ab_loop,
+            "sub_next": lambda: self.engine.cycle_subtitle(1),
+            "sub_prev": lambda: self.engine.cycle_subtitle(-1),
+            "sub_delay_up": lambda: self.engine.adjust_subtitle_delay(0.1),
+            "sub_delay_down": lambda: self.engine.adjust_subtitle_delay(-0.1),
+            "audio_next": lambda: self.engine.cycle_audio(1),
+            "audio_prev": lambda: self.engine.cycle_audio(-1),
+            "audio_delay_down": lambda: self.engine.adjust_audio_delay(-0.05),
+            "audio_delay_up": lambda: self.engine.adjust_audio_delay(0.05),
+            "screenshot": self._take_screenshot,
+            "media_info": self.show_media_info,
+        }
+        fn = handlers.get(action)
+        if fn:
+            fn()
 
-    # ── Events: Mouse, Resize Edges, Wheel, Keys, Drag-Drop ──────────
+    def _on_escape(self) -> None:
+        if self._sub_popup.isVisible() or self._settings_popup.isVisible():
+            self._close_panels()
+        elif self.isFullScreen():
+            self.toggle_fullscreen()
 
     def eventFilter(self, watched, event) -> bool:
-        if event.type() == QEvent.Type.MouseMove:
-            self._show_controls()
+        etype = event.type()
+        if watched is self._root and etype == QEvent.Type.Resize:
+            self._layout_overlays()
+        elif etype == QEvent.Type.MouseMove:
+            if self.isActiveWindow():
+                self._show_controls()
+        elif etype == QEvent.Type.MouseButtonPress:
+            # Dismiss open overlay panel if clicking on video outside the panels/buttons
+            if (self._sub_popup.isVisible() or self._settings_popup.isVisible()) and self.isActiveWindow():
+                gpos = event.globalPosition().toPoint()
+                inside_sub = self._sub_popup.isVisible() and self._sub_popup.rect().contains(self._sub_popup.mapFromGlobal(gpos))
+                inside_set = self._settings_popup.isVisible() and self._settings_popup.rect().contains(self._settings_popup.mapFromGlobal(gpos))
+                on_cc = self.bottom_bar.cc_btn.rect().contains(self.bottom_bar.cc_btn.mapFromGlobal(gpos))
+                on_set = self.bottom_bar.settings_btn.rect().contains(self.bottom_bar.settings_btn.mapFromGlobal(gpos))
+                if not (inside_sub or inside_set or on_cc or on_set):
+                    self._close_panels()
+        elif etype in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            # Only intercept when our main window is active (not inside InfoListDialog / FileDialog)
+            if self.isActiveWindow() and QApplication.activeModalWidget() is None:
+                action = resolve_key_action(event.key(), event.modifiers())
+                if action is not None:
+                    event.accept()
+                    if etype == QEvent.Type.KeyPress:
+                        self._handle_key_action(action)
+                    return True
         return super().eventFilter(watched, event)
 
     def mousePressEvent(self, event) -> None:
@@ -532,52 +606,13 @@ class NovaMainWindow(QMainWindow):
                 self.toggle_fullscreen()
 
     def wheelEvent(self, event) -> None:
+        if self._sub_popup.isVisible() or self._settings_popup.isVisible():
+            super().wheelEvent(event)
+            return
         delta = event.angleDelta().y()
         if delta != 0:
             self.engine.adjust_volume(5.0 if delta > 0 else -5.0)
             self._show_controls()
-
-    def keyPressEvent(self, event) -> None:
-        action = resolve_key_action(event.key(), event.modifiers())
-        if action is None:
-            super().keyPressEvent(event)
-            return
-
-        self._show_controls()
-        handlers = {
-            "open_file": self.open_file_dialog,
-            "toggle_pip": self.toggle_pip,
-            "toggle_play": self.engine.toggle_play,
-            "stop": self.engine.stop,
-            "seek_back_5": lambda: self.engine.seek_relative(-5),
-            "seek_fwd_5": lambda: self.engine.seek_relative(5),
-            "seek_back_10": lambda: self.engine.seek_relative(-10),
-            "seek_fwd_10": lambda: self.engine.seek_relative(10),
-            "volume_up": lambda: self.engine.adjust_volume(5),
-            "volume_down": lambda: self.engine.adjust_volume(-5),
-            "toggle_mute": self.engine.toggle_mute,
-            "toggle_fullscreen": self.toggle_fullscreen,
-            "exit_fullscreen": lambda: self.toggle_fullscreen() if self.isFullScreen() else None,
-            "speed_down": lambda: self.engine.adjust_speed(-0.25),
-            "speed_up": lambda: self.engine.adjust_speed(0.25),
-            "speed_reset": lambda: self.engine.set_speed(1.0),
-            "frame_forward": lambda: self.engine.frame_step(1),
-            "frame_backward": lambda: self.engine.frame_step(-1),
-            "ab_repeat": self.engine.cycle_ab_loop,
-            "sub_next": lambda: self.engine.cycle_subtitle(1),
-            "sub_prev": lambda: self.engine.cycle_subtitle(-1),
-            "sub_delay_up": lambda: self.engine.adjust_subtitle_delay(0.1),
-            "sub_delay_down": lambda: self.engine.adjust_subtitle_delay(-0.1),
-            "audio_next": lambda: self.engine.cycle_audio(1),
-            "audio_prev": lambda: self.engine.cycle_audio(-1),
-            "audio_delay_down": lambda: self.engine.adjust_audio_delay(-0.05),
-            "audio_delay_up": lambda: self.engine.adjust_audio_delay(0.05),
-            "screenshot": self._take_screenshot,
-            "media_info": self.show_media_info,
-        }
-        fn = handlers.get(action)
-        if fn:
-            fn()
 
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():
@@ -603,6 +638,9 @@ class NovaMainWindow(QMainWindow):
                 self.engine.load_external_audio(p)
 
     def closeEvent(self, event) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
         self._save_current_position()
         self._sample_timer.stop()
         self._ambient_anim_timer.stop()

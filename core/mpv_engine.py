@@ -119,12 +119,16 @@ class NovaMpvEngine(QObject):
         @self.mpv.property_observer("eof-reached")
         def _on_eof(_name: str, val: Any) -> None:
             if val is not None:
-                self.eof_reached.emit(bool(val))
+                is_eof = bool(val)
+                self.eof_reached.emit(is_eof)
+                if is_eof:
+                    self.paused_changed.emit(True)
 
         @self.mpv.event_callback("file-loaded")
         def _on_loaded(_event: Any) -> None:
             if self.current_file:
                 self.file_loaded.emit(self.current_file)
+            self.paused_changed.emit(self.is_paused())
             self.tracks_changed.emit()
 
     # ── File & Transport ─────────────────────────────────────────────
@@ -157,14 +161,20 @@ class NovaMpvEngine(QObject):
         if bool(getattr(self.mpv, "eof_reached", False)):
             self.seek_absolute(0.0)
             self.mpv.pause = False
+            self.paused_changed.emit(False)
             return
-        self.mpv.pause = not bool(self.mpv.pause)
+        new_paused = not bool(getattr(self.mpv, "pause", False))
+        self.mpv.pause = new_paused
+        self.paused_changed.emit(new_paused)
 
     def set_paused(self, paused: bool) -> None:
         if self.current_file:
             self.mpv.pause = paused
+            self.paused_changed.emit(bool(paused))
 
     def is_paused(self) -> bool:
+        if bool(getattr(self.mpv, "eof_reached", False)):
+            return True
         return bool(getattr(self.mpv, "pause", True))
 
     def seek_relative(self, delta_seconds: float) -> None:
@@ -324,17 +334,34 @@ class NovaMpvEngine(QObject):
         self.osd_message.emit(f"Subtitle delay: {new_val:+.2f}s")
 
     def set_subtitle_scale(self, scale: float) -> None:
+        self.mpv.sub_ass_override = "force"
         self.mpv.sub_scale = max(0.4, min(2.5, float(scale)))
         self.osd_message.emit(f"Subtitle size: {int(round(float(self.mpv.sub_scale) * 100))}%")
 
     def set_subtitle_color(self, hex_color: str) -> None:
+        self.mpv.sub_ass_override = "force"
         self.mpv.sub_color = hex_color
+        self.osd_message.emit("Subtitle color updated")
 
     def set_subtitle_position(self, pos: int) -> None:
+        self.mpv.sub_ass_override = "force"
         self.mpv.sub_pos = max(10, min(140, int(pos)))
+
+    def reset_subtitle_style(self) -> None:
+        self.mpv.sub_ass_override = "yes"
+        self.mpv.sub_scale = 1.0
+        self.mpv.sub_color = "#FFFFFF"
+        self.mpv.sub_pos = 100
+        self.mpv.sub_delay = 0.0
+        self.osd_message.emit("Subtitle style reset")
 
     def set_subtitle_encoding(self, codepage: str) -> None:
         self.mpv.sub_codepage = codepage
+        if self.current_subtitle_id() is not None:
+            try:
+                self.mpv.command("sub-reload")
+            except Exception:
+                pass
         self.osd_message.emit(f"Subtitle encoding: {codepage}")
 
     # ── Audio ────────────────────────────────────────────────────────

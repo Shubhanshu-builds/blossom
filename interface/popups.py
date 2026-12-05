@@ -1,10 +1,10 @@
-"""Frosted popup menus for Subtitles, Audio/Video Settings, Resume prompt, and Info."""
+"""In-window dark frosted panels for Subtitles, Audio/Playback/Video Settings, Resume, and Info."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QFrame,
     QGridLayout,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -28,67 +29,91 @@ from utils.shortcuts import SHORTCUTS
 from utils.time_format import format_timestamp
 
 
-_POPUP_QSS = """
-QFrame#NovaPopup {
-    background-color: rgba(18, 21, 28, 240);
-    border: 1px solid rgba(255, 255, 255, 34);
-    border-radius: 14px;
+_PANEL_QSS = """
+QWidget {
+    background: transparent;
 }
 QLabel.section {
-    color: rgba(255, 255, 255, 130);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.6px;
-    padding-top: 6px;
+    color: rgba(255, 255, 255, 140);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+    padding-top: 4px;
+    background: transparent;
 }
 QLabel.rowText {
-    color: rgba(240, 243, 248, 230);
+    color: rgba(242, 245, 250, 238);
     font-size: 12px;
+    background: transparent;
+}
+QPushButton.tabBtn {
+    color: rgba(232, 237, 245, 185);
+    background-color: rgba(255, 255, 255, 14);
+    border: 1px solid rgba(255, 255, 255, 20);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton.tabBtn:hover {
+    background-color: rgba(255, 255, 255, 30);
+    color: #FFFFFF;
+}
+QPushButton.tabBtn[active="true"] {
+    background-color: rgba(255, 255, 255, 52);
+    border-color: rgba(255, 255, 255, 110);
+    color: #FFFFFF;
 }
 QPushButton.item {
     text-align: left;
-    color: rgba(240, 243, 248, 230);
-    background: transparent;
+    color: rgba(240, 244, 250, 235);
+    background-color: rgba(255, 255, 255, 8);
     border: none;
     border-radius: 7px;
     padding: 6px 10px;
-    font-size: 12.5px;
+    font-size: 12px;
 }
 QPushButton.item:hover {
-    background-color: rgba(255, 255, 255, 24);
+    background-color: rgba(255, 255, 255, 28);
 }
 QPushButton.item[active="true"] {
-    background-color: rgba(255, 255, 255, 38);
+    background-color: rgba(255, 255, 255, 48);
     font-weight: 600;
+    color: #FFFFFF;
 }
 QPushButton.pill {
-    color: rgba(240, 243, 248, 235);
+    color: rgba(240, 244, 250, 238);
     background-color: rgba(255, 255, 255, 22);
-    border: 1px solid rgba(255, 255, 255, 24);
+    border: 1px solid rgba(255, 255, 255, 28);
     border-radius: 7px;
-    padding: 4px 9px;
+    padding: 5px 9px;
     font-size: 11.5px;
 }
 QPushButton.pill:hover {
-    background-color: rgba(255, 255, 255, 40);
+    background-color: rgba(255, 255, 255, 44);
 }
 QPushButton.pill[active="true"] {
-    background-color: rgba(255, 255, 255, 65);
-    border-color: rgba(255, 255, 255, 110);
+    background-color: rgba(255, 255, 255, 68);
+    border-color: rgba(255, 255, 255, 130);
     font-weight: 600;
+    color: #FFFFFF;
 }
-QComboBox {
-    background-color: rgba(255, 255, 255, 20);
-    color: rgba(240, 243, 248, 235);
-    border: 1px solid rgba(255, 255, 255, 30);
-    border-radius: 7px;
-    padding: 4px 8px;
-    font-size: 12px;
+QScrollArea {
+    background: transparent;
+    border: none;
 }
-QComboBox QAbstractItemView {
-    background-color: #161922;
-    color: #F0F3F8;
-    selection-background-color: rgba(255, 255, 255, 38);
+QScrollBar:vertical {
+    background: rgba(255, 255, 255, 10);
+    width: 6px;
+    border-radius: 3px;
+}
+QScrollBar::handle:vertical {
+    background: rgba(255, 255, 255, 65);
+    border-radius: 3px;
+    min-height: 20px;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
 }
 """
 
@@ -96,7 +121,7 @@ QComboBox QAbstractItemView {
 def _make_divider() -> QFrame:
     line = QFrame()
     line.setFrameShape(QFrame.Shape.HLine)
-    line.setStyleSheet("background-color: rgba(255, 255, 255, 22); max-height: 1px; border: none;")
+    line.setStyleSheet("background-color: rgba(255, 255, 255, 24); max-height: 1px; border: none;")
     return line
 
 
@@ -106,61 +131,99 @@ def _section_label(text: str) -> QLabel:
     return lbl
 
 
-class _BasePopup(QFrame):
-    """Frameless auto-dismissing popup anchored above a control button."""
+def _repolish(btn: QPushButton) -> None:
+    btn.style().unpolish(btn)
+    btn.style().polish(btn)
+
+
+def _make_btn(text: str, css_class: str, cb) -> QPushButton:
+    btn = QPushButton(text)
+    btn.setProperty("class", css_class)
+    btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.clicked.connect(cb)
+    return btn
+
+
+class _BaseOverlayPanel(QWidget):
+    """In-window dark card overlay painted reliably over QOpenGLWidget (no DWM Popup bugs)."""
 
     closed = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
-        self.setObjectName("NovaPopup")
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setStyleSheet(_POPUP_QSS)
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setStyleSheet(_PANEL_QSS)
+        self.setMouseTracking(True)
+        self.hide()
 
-    def hideEvent(self, event) -> None:
-        self.closed.emit()
-        super().hideEvent(event)
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 14.0, 14.0)
+        p.fillPath(path, QColor(14, 17, 24, 242))
+        p.setPen(QPen(QColor(255, 255, 255, 42), 1.0))
+        p.drawPath(path)
 
     def show_above(self, anchor: QWidget) -> None:
+        parent = self.parentWidget()
+        if parent is None:
+            return
         self.adjustSize()
-        global_pos = anchor.mapToGlobal(anchor.rect().topRight())
-        x = global_pos.x() - self.width()
-        y = global_pos.y() - self.height() - 12
-        screen = anchor.screen()
-        if screen:
-            avail = screen.availableGeometry()
-            x = max(avail.left() + 8, min(avail.right() - self.width() - 8, x))
-            y = max(avail.top() + 8, y)
+        anchor_top_right = anchor.mapTo(parent, anchor.rect().topRight())
+        x = anchor_top_right.x() - self.width()
+        y = anchor_top_right.y() - self.height() - 12
+        x = max(12, min(parent.width() - self.width() - 12, x))
+        y = max(54, y)
         self.move(x, y)
         self.show()
+        self.raise_()
+
+    def close_panel(self) -> None:
+        if self.isVisible():
+            self.hide()
+            self.closed.emit()
 
 
-class SubtitlePopup(_BasePopup):
+class SubtitlePopup(_BaseOverlayPanel):
     """Subtitles track selector, external loader, delay, size, color, position & encoding."""
 
     load_external_requested = Signal()
 
-    def __init__(self, engine: NovaMpvEngine, parent: QWidget | None = None) -> None:
+    def __init__(self, engine: NovaMpvEngine, parent: QWidget) -> None:
         super().__init__(parent)
         self.engine = engine
-        self.setFixedWidth(290)
+        self.setFixedWidth(315)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 10, 12, 12)
-        outer.setSpacing(6)
+        outer.setContentsMargins(14, 12, 14, 14)
+        outer.setSpacing(7)
 
-        outer.addWidget(_section_label("Subtitles"))
-        self._tracks_box = QVBoxLayout()
-        self._tracks_box.setSpacing(2)
-        outer.addLayout(self._tracks_box)
+        header = QHBoxLayout()
+        header.addWidget(_section_label("Subtitles"))
+        header.addStretch(1)
+        close_btn = _make_btn("×", "pill", self.close_panel)
+        close_btn.setFixedSize(24, 24)
+        header.addWidget(close_btn)
+        outer.addLayout(header)
 
-        load_btn = QPushButton("Load external subtitle...")
-        load_btn.setProperty("class", "item")
-        load_btn.clicked.connect(lambda: (self.hide(), self.load_external_requested.emit()))
-        outer.addWidget(load_btn)
+        # Scrollable track list
+        track_scroll = QScrollArea(self)
+        track_scroll.setWidgetResizable(True)
+        track_scroll.setMaximumHeight(140)
+        track_scroll.viewport().setAutoFillBackground(False)
+        track_scroll.viewport().setStyleSheet("background: transparent;")
+        track_host = QWidget()
+        self._tracks_box = QVBoxLayout(track_host)
+        self._tracks_box.setContentsMargins(0, 0, 4, 0)
+        self._tracks_box.setSpacing(3)
+        track_scroll.setWidget(track_host)
+        outer.addWidget(track_scroll)
 
+        outer.addWidget(_make_btn("Load external subtitle...", "item", lambda: (self.close_panel(), self.load_external_requested.emit())))
         outer.addWidget(_make_divider())
-        outer.addWidget(_section_label("Subtitle Adjustments"))
+        outer.addWidget(_section_label("Style & Timing"))
 
         # Delay row
         delay_row = QHBoxLayout()
@@ -168,18 +231,15 @@ class SubtitlePopup(_BasePopup):
         delay_lbl.setProperty("class", "rowText")
         self._delay_val = QLabel("0.0s")
         self._delay_val.setProperty("class", "rowText")
-        btn_m = self._pill("-0.1s", lambda: self._adj_delay(-0.1))
-        btn_p = self._pill("+0.1s", lambda: self._adj_delay(0.1))
-        btn_r = self._pill("Reset", self._reset_delay)
         delay_row.addWidget(delay_lbl)
         delay_row.addStretch(1)
-        delay_row.addWidget(btn_m)
+        delay_row.addWidget(_make_btn("-0.1s", "pill", lambda: self._adj_delay(-0.1)))
         delay_row.addWidget(self._delay_val)
-        delay_row.addWidget(btn_p)
-        delay_row.addWidget(btn_r)
+        delay_row.addWidget(_make_btn("+0.1s", "pill", lambda: self._adj_delay(0.1)))
+        delay_row.addWidget(_make_btn("Reset", "pill", self._reset_style))
         outer.addLayout(delay_row)
 
-        # Size row
+        # Size + Position row
         size_row = QHBoxLayout()
         size_lbl = QLabel("Size")
         size_lbl.setProperty("class", "rowText")
@@ -187,20 +247,13 @@ class SubtitlePopup(_BasePopup):
         self._size_val.setProperty("class", "rowText")
         size_row.addWidget(size_lbl)
         size_row.addStretch(1)
-        size_row.addWidget(self._pill("−", lambda: self._adj_scale(-0.1)))
+        size_row.addWidget(_make_btn("−", "pill", lambda: self._adj_scale(-0.1)))
         size_row.addWidget(self._size_val)
-        size_row.addWidget(self._pill("+", lambda: self._adj_scale(0.1)))
+        size_row.addWidget(_make_btn("+", "pill", lambda: self._adj_scale(0.1)))
+        size_row.addSpacing(6)
+        size_row.addWidget(_make_btn("Up", "pill", lambda: self._adj_pos(-5)))
+        size_row.addWidget(_make_btn("Down", "pill", lambda: self._adj_pos(5)))
         outer.addLayout(size_row)
-
-        # Position row
-        pos_row = QHBoxLayout()
-        pos_lbl = QLabel("Position")
-        pos_lbl.setProperty("class", "rowText")
-        pos_row.addWidget(pos_lbl)
-        pos_row.addStretch(1)
-        pos_row.addWidget(self._pill("Up", lambda: self._adj_pos(-5)))
-        pos_row.addWidget(self._pill("Down", lambda: self._adj_pos(5)))
-        outer.addLayout(pos_row)
 
         # Color row
         color_row = QHBoxLayout()
@@ -208,43 +261,46 @@ class SubtitlePopup(_BasePopup):
         color_lbl.setProperty("class", "rowText")
         color_row.addWidget(color_lbl)
         color_row.addStretch(1)
+        self._color_btns: dict[str, QPushButton] = {}
         for name, hex_c in SUBTITLE_COLOR_PRESETS:
             swatch = QPushButton()
-            swatch.setFixedSize(20, 20)
+            swatch.setFixedSize(22, 22)
+            swatch.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             swatch.setToolTip(name)
             swatch.setCursor(Qt.CursorShape.PointingHandCursor)
             swatch.setStyleSheet(
-                f"background-color: {hex_c}; border-radius: 10px; border: 1px solid rgba(255,255,255,110);"
+                f"background-color: {hex_c}; border-radius: 11px; border: 2px solid rgba(255,255,255,120);"
             )
-            swatch.clicked.connect(lambda _=False, c=hex_c: self.engine.set_subtitle_color(c))
+            swatch.clicked.connect(lambda _=False, c=hex_c: self._set_color(c))
+            self._color_btns[hex_c] = swatch
             color_row.addWidget(swatch)
         outer.addLayout(color_row)
 
-        # Encoding row
-        enc_row = QHBoxLayout()
-        enc_lbl = QLabel("Encoding")
-        enc_lbl.setProperty("class", "rowText")
-        self._enc_combo = QComboBox()
-        for label, code in SUBTITLE_ENCODINGS:
-            self._enc_combo.addItem(label, code)
-        self._enc_combo.currentIndexChanged.connect(self._on_encoding_changed)
-        enc_row.addWidget(enc_lbl)
-        enc_row.addWidget(self._enc_combo, 1)
-        outer.addLayout(enc_row)
-
-    def _pill(self, text: str, cb) -> QPushButton:
-        btn = QPushButton(text)
-        btn.setProperty("class", "pill")
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.clicked.connect(cb)
-        return btn
+        # Encoding inline pills (no native QComboBox popup over OpenGL!)
+        outer.addWidget(_section_label("Encoding"))
+        enc_grid = QGridLayout()
+        enc_grid.setSpacing(4)
+        self._enc_btns: dict[str, QPushButton] = {}
+        short_names = {
+            "auto": "Auto",
+            "utf-8": "UTF-8",
+            "cp1252": "Win-1252",
+            "cp1251": "Win-1251",
+            "cp932": "Shift-JIS",
+            "iso-8859-1": "Latin-1",
+        }
+        for idx, (_label, code) in enumerate(SUBTITLE_ENCODINGS):
+            btn = _make_btn(short_names.get(code, code), "pill", lambda _=False, c=code: self._set_encoding(c))
+            self._enc_btns[code] = btn
+            enc_grid.addWidget(btn, idx // 3, idx % 3)
+        outer.addLayout(enc_grid)
 
     def _adj_delay(self, delta: float) -> None:
         self.engine.adjust_subtitle_delay(delta)
         self._sync_values()
 
-    def _reset_delay(self) -> None:
-        self.engine.mpv.sub_delay = 0.0
+    def _reset_style(self) -> None:
+        self.engine.reset_subtitle_style()
         self._sync_values()
 
     def _adj_scale(self, delta: float) -> None:
@@ -256,16 +312,24 @@ class SubtitlePopup(_BasePopup):
         cur = int(getattr(self.engine.mpv, "sub_pos", 100) or 100)
         self.engine.set_subtitle_position(cur + delta)
 
-    def _on_encoding_changed(self) -> None:
-        code = self._enc_combo.currentData()
-        if code:
-            self.engine.set_subtitle_encoding(str(code))
+    def _set_color(self, hex_c: str) -> None:
+        self.engine.set_subtitle_color(hex_c)
+        self._sync_values()
+
+    def _set_encoding(self, code: str) -> None:
+        self.engine.set_subtitle_encoding(code)
+        self._sync_values()
 
     def _sync_values(self) -> None:
         delay = float(getattr(self.engine.mpv, "sub_delay", 0.0) or 0.0)
         scale = float(getattr(self.engine.mpv, "sub_scale", 1.0) or 1.0)
         self._delay_val.setText(f"{delay:+.1f}s")
         self._size_val.setText(f"{int(round(scale * 100))}%")
+
+        cur_enc = str(getattr(self.engine.mpv, "sub_codepage", "auto") or "auto")
+        for code, btn in self._enc_btns.items():
+            btn.setProperty("active", code == cur_enc)
+            _repolish(btn)
 
     def refresh(self) -> None:
         while self._tracks_box.count():
@@ -276,68 +340,80 @@ class SubtitlePopup(_BasePopup):
         cur_sid = self.engine.current_subtitle_id()
         tracks = self.engine.get_subtitle_tracks()
 
-        off_btn = QPushButton("✓  Off" if cur_sid is None else "    Off")
-        off_btn.setProperty("class", "item")
+        off_btn = _make_btn("✓  Off" if cur_sid is None else "    Off", "item", lambda: (self.engine.set_subtitle_track(None), self.close_panel()))
         off_btn.setProperty("active", cur_sid is None)
-        off_btn.clicked.connect(lambda: (self.engine.set_subtitle_track(None), self.hide()))
         self._tracks_box.addWidget(off_btn)
 
         for track in tracks:
             active = track.track_id == cur_sid
             prefix = "✓  " if active else "    "
-            btn = QPushButton(prefix + track.display_label)
-            btn.setProperty("class", "item")
+            btn = _make_btn(prefix + track.display_label, "item", lambda _=False, tid=track.track_id: (self.engine.set_subtitle_track(tid), self.close_panel()))
             btn.setProperty("active", active)
-            btn.clicked.connect(lambda _=False, tid=track.track_id: (self.engine.set_subtitle_track(tid), self.hide()))
             self._tracks_box.addWidget(btn)
 
         if not tracks:
             none_lbl = QLabel("No embedded subtitle tracks")
-            none_lbl.setStyleSheet("color: rgba(255,255,255,110); font-size: 11.5px; padding: 3px 10px;")
+            none_lbl.setStyleSheet("color: rgba(255,255,255,120); font-size: 11.5px; padding: 4px 8px; background: transparent;")
             self._tracks_box.addWidget(none_lbl)
 
         self._sync_values()
 
 
-class SettingsPopup(_BasePopup):
-    """Audio tracks, audio delay/device, playback speed, A-B repeat, and video controls."""
+class SettingsPopup(_BaseOverlayPanel):
+    """Tabbed Audio, Playback & Video settings panel — zero scrolling needed for controls."""
 
     load_external_audio_requested = Signal()
     screenshot_requested = Signal()
     media_info_requested = Signal()
     shortcuts_requested = Signal()
 
-    def __init__(self, engine: NovaMpvEngine, parent: QWidget | None = None) -> None:
+    def __init__(self, engine: NovaMpvEngine, parent: QWidget) -> None:
         super().__init__(parent)
         self.engine = engine
-        self.setFixedWidth(320)
+        self.setFixedWidth(340)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 10, 10, 10)
+        outer.setContentsMargins(14, 12, 14, 14)
+        outer.setSpacing(10)
 
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setMaximumHeight(460)
-        scroll.setStyleSheet("background: transparent;")
+        # Header tab bar (Audio | Playback | Video | Close)
+        tab_row = QHBoxLayout()
+        tab_row.setSpacing(6)
+        self._tab_btns: list[QPushButton] = []
+        for idx, name in enumerate(("Audio", "Playback", "Video")):
+            btn = _make_btn(name, "tabBtn", lambda _=False, i=idx: self._switch_tab(i))
+            self._tab_btns.append(btn)
+            tab_row.addWidget(btn, 1)
+        close_btn = _make_btn("×", "pill", self.close_panel)
+        close_btn.setFixedSize(26, 26)
+        tab_row.addWidget(close_btn)
+        outer.addLayout(tab_row)
 
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(4, 2, 4, 4)
-        layout.setSpacing(6)
+        self._stack = QStackedWidget(self)
+        outer.addWidget(self._stack)
 
-        # Audio section
-        layout.addWidget(_section_label("Audio Track"))
-        self._audio_box = QVBoxLayout()
-        self._audio_box.setSpacing(2)
-        layout.addLayout(self._audio_box)
+        # ── Tab 0: Audio ─────────────────────────────────────────────
+        audio_page = QWidget()
+        al = QVBoxLayout(audio_page)
+        al.setContentsMargins(0, 2, 0, 0)
+        al.setSpacing(7)
 
-        ext_audio = QPushButton("Load external audio...")
-        ext_audio.setProperty("class", "item")
-        ext_audio.clicked.connect(lambda: (self.hide(), self.load_external_audio_requested.emit()))
-        layout.addWidget(ext_audio)
+        al.addWidget(_section_label("Audio Track"))
+        audio_scroll = QScrollArea()
+        audio_scroll.setWidgetResizable(True)
+        audio_scroll.setMaximumHeight(130)
+        audio_scroll.viewport().setAutoFillBackground(False)
+        audio_scroll.viewport().setStyleSheet("background: transparent;")
+        audio_host = QWidget()
+        self._audio_box = QVBoxLayout(audio_host)
+        self._audio_box.setContentsMargins(0, 0, 4, 0)
+        self._audio_box.setSpacing(3)
+        audio_scroll.setWidget(audio_host)
+        al.addWidget(audio_scroll)
 
-        # Audio delay & boost
+        al.addWidget(_make_btn("Load external audio...", "item", lambda: (self.close_panel(), self.load_external_audio_requested.emit())))
+        al.addWidget(_make_divider())
+
         adelay_row = QHBoxLayout()
         lbl = QLabel("Audio Delay")
         lbl.setProperty("class", "rowText")
@@ -345,87 +421,112 @@ class SettingsPopup(_BasePopup):
         self._adelay_val.setProperty("class", "rowText")
         adelay_row.addWidget(lbl)
         adelay_row.addStretch(1)
-        adelay_row.addWidget(self._pill("-50ms", lambda: self._adj_adelay(-0.05)))
+        adelay_row.addWidget(_make_btn("-50ms", "pill", lambda: self._adj_adelay(-0.05)))
         adelay_row.addWidget(self._adelay_val)
-        adelay_row.addWidget(self._pill("+50ms", lambda: self._adj_adelay(0.05)))
-        layout.addLayout(adelay_row)
+        adelay_row.addWidget(_make_btn("+50ms", "pill", lambda: self._adj_adelay(0.05)))
+        al.addLayout(adelay_row)
 
-        dev_row = QHBoxLayout()
-        dev_lbl = QLabel("Device")
-        dev_lbl.setProperty("class", "rowText")
-        self._dev_combo = QComboBox()
-        self._dev_combo.currentIndexChanged.connect(self._on_device_changed)
-        dev_row.addWidget(dev_lbl)
-        dev_row.addWidget(self._dev_combo, 1)
-        layout.addLayout(dev_row)
+        self._boost_btn = _make_btn("Volume Boost (up to 150%)", "pill", self._toggle_boost)
+        al.addWidget(self._boost_btn)
 
-        self._boost_btn = QPushButton("Volume Boost (up to 150%)")
-        self._boost_btn.setProperty("class", "pill")
-        self._boost_btn.clicked.connect(self._toggle_boost)
-        layout.addWidget(self._boost_btn)
+        al.addWidget(_section_label("Output Device"))
+        self._dev_scroll = QScrollArea()
+        self._dev_scroll.setWidgetResizable(True)
+        self._dev_scroll.setMaximumHeight(92)
+        self._dev_scroll.viewport().setAutoFillBackground(False)
+        self._dev_scroll.viewport().setStyleSheet("background: transparent;")
+        dev_host = QWidget()
+        self._dev_box = QVBoxLayout(dev_host)
+        self._dev_box.setContentsMargins(0, 0, 4, 0)
+        self._dev_box.setSpacing(3)
+        self._dev_scroll.setWidget(dev_host)
+        al.addWidget(self._dev_scroll)
 
-        layout.addWidget(_make_divider())
-        layout.addWidget(_section_label("Playback Speed"))
+        # ── Tab 1: Playback ──────────────────────────────────────────
+        play_page = QWidget()
+        pl = QVBoxLayout(play_page)
+        pl.setContentsMargins(0, 2, 0, 0)
+        pl.setSpacing(8)
+
+        pl.addWidget(_section_label("Playback Speed"))
         speed_grid = QGridLayout()
-        speed_grid.setSpacing(4)
+        speed_grid.setSpacing(5)
         self._speed_btns: dict[float, QPushButton] = {}
         for idx, spd in enumerate(SPEED_PRESETS):
-            btn = self._pill(f"{spd:.2g}x", lambda _=False, s=spd: self._set_speed(s))
+            btn = _make_btn(f"{spd:.2g}x", "pill", lambda _=False, s=spd: self._set_speed(s))
             self._speed_btns[spd] = btn
-            speed_grid.addWidget(btn, idx // 5, idx % 5)
-        layout.addLayout(speed_grid)
+            speed_grid.addWidget(btn, idx // 3, idx % 3)
+        pl.addLayout(speed_grid)
 
-        layout.addWidget(_make_divider())
-        layout.addWidget(_section_label("Video & Tools"))
+        pl.addWidget(_make_divider())
+        pl.addWidget(_section_label("Loop & Navigation"))
+        pl.addWidget(_make_btn("A-B Repeat  (L)", "pill", self.engine.cycle_ab_loop))
 
+        frame_row = QHBoxLayout()
+        frame_row.addWidget(_make_btn("Frame −1  (,)", "pill", lambda: self.engine.frame_step(-1)))
+        frame_row.addWidget(_make_btn("Frame +1  (.)", "pill", lambda: self.engine.frame_step(1)))
+        pl.addLayout(frame_row)
+
+        pl.addWidget(_make_divider())
+        pl.addWidget(_make_btn("Keyboard Shortcuts", "item", lambda: (self.close_panel(), self.shortcuts_requested.emit())))
+        pl.addStretch(1)
+
+        # ── Tab 2: Video ─────────────────────────────────────────────
+        vid_page = QWidget()
+        vl = QVBoxLayout(vid_page)
+        vl.setContentsMargins(0, 2, 0, 0)
+        vl.setSpacing(7)
+
+        vl.addWidget(_section_label("Aspect Ratio"))
         aspect_row = QHBoxLayout()
-        a_lbl = QLabel("Aspect")
-        a_lbl.setProperty("class", "rowText")
-        self._aspect_combo = QComboBox()
+        aspect_row.setSpacing(4)
+        self._aspect_btns: dict[str, QPushButton] = {}
         for name, val in ASPECT_RATIOS:
-            self._aspect_combo.addItem(name, val)
-        self._aspect_combo.currentIndexChanged.connect(
-            lambda: self.engine.set_aspect_ratio(str(self._aspect_combo.currentData()))
-        )
-        aspect_row.addWidget(a_lbl)
-        aspect_row.addWidget(self._aspect_combo, 1)
+            b = _make_btn(name, "pill", lambda _=False, v=val: self._set_aspect(v))
+            self._aspect_btns[val] = b
+            aspect_row.addWidget(b)
+        vl.addLayout(aspect_row)
 
-        c_lbl = QLabel("Crop")
-        c_lbl.setProperty("class", "rowText")
-        self._crop_combo = QComboBox()
+        vl.addWidget(_section_label("Crop"))
+        crop_row = QHBoxLayout()
+        crop_row.setSpacing(4)
+        self._crop_btns: dict[str, QPushButton] = {}
         for name, val in CROP_PRESETS:
-            self._crop_combo.addItem(name, val)
-        self._crop_combo.currentIndexChanged.connect(
-            lambda: self.engine.set_crop(str(self._crop_combo.currentData()))
-        )
-        aspect_row.addWidget(c_lbl)
-        aspect_row.addWidget(self._crop_combo, 1)
-        layout.addLayout(aspect_row)
+            b = _make_btn(name, "pill", lambda _=False, v=val: self._set_crop(v))
+            self._crop_btns[val] = b
+            crop_row.addWidget(b)
+        vl.addLayout(crop_row)
 
+        vl.addWidget(_make_divider())
+        vl.addWidget(_section_label("Processing & Capture"))
         tools_grid = QGridLayout()
         tools_grid.setSpacing(5)
-        tools_grid.addWidget(self._pill("A-B Repeat (L)", self.engine.cycle_ab_loop), 0, 0)
-        tools_grid.addWidget(self._pill("Rotate 90°", self.engine.rotate_video), 0, 1)
-        self._deint_btn = self._pill("Deinterlace", self._toggle_deint)
-        self._hw_btn = self._pill("HW Accel", self._toggle_hw)
-        tools_grid.addWidget(self._deint_btn, 1, 0)
-        tools_grid.addWidget(self._hw_btn, 1, 1)
-        tools_grid.addWidget(self._pill("Screenshot", lambda: (self.hide(), self.screenshot_requested.emit())), 2, 0)
-        tools_grid.addWidget(self._pill("Media Info (I)", lambda: (self.hide(), self.media_info_requested.emit())), 2, 1)
-        layout.addLayout(tools_grid)
+        self._deint_btn = _make_btn("Deinterlace", "pill", self._toggle_deint)
+        self._hw_btn = _make_btn("HW Accel", "pill", self._toggle_hw)
+        tools_grid.addWidget(_make_btn("Rotate 90°", "pill", self.engine.rotate_video), 0, 0)
+        tools_grid.addWidget(self._deint_btn, 0, 1)
+        tools_grid.addWidget(self._hw_btn, 1, 0)
+        tools_grid.addWidget(_make_btn("Screenshot (Shift+S)", "pill", lambda: (self.close_panel(), self.screenshot_requested.emit())), 1, 1)
+        vl.addLayout(tools_grid)
+        vl.addWidget(_make_btn("Media Information  (I)", "item", lambda: (self.close_panel(), self.media_info_requested.emit())))
+        vl.addStretch(1)
 
-        shortcuts_btn = self._pill("Keyboard Shortcuts", lambda: (self.hide(), self.shortcuts_requested.emit()))
-        layout.addWidget(shortcuts_btn)
+        self._stack.addWidget(audio_page)
+        self._stack.addWidget(play_page)
+        self._stack.addWidget(vid_page)
+        self._switch_tab(0)
 
-        scroll.setWidget(content)
-        outer.addWidget(scroll)
-
-    def _pill(self, text: str, cb) -> QPushButton:
-        btn = QPushButton(text)
-        btn.setProperty("class", "pill")
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.clicked.connect(cb)
-        return btn
+    def _switch_tab(self, index: int) -> None:
+        self._stack.setCurrentIndex(index)
+        for i, btn in enumerate(self._tab_btns):
+            btn.setProperty("active", i == index)
+            _repolish(btn)
+        self.adjustSize()
+        if self.isVisible():
+            parent = self.parentWidget()
+            if parent:
+                y = min(self.y(), parent.height() - self.height() - 108)
+                self.move(self.x(), max(54, y))
 
     def _adj_adelay(self, delta: float) -> None:
         self.engine.adjust_audio_delay(delta)
@@ -439,6 +540,14 @@ class SettingsPopup(_BasePopup):
         self.engine.set_volume_boost(not self.engine.volume_boost_enabled)
         self._sync_values()
 
+    def _set_aspect(self, val: str) -> None:
+        self.engine.set_aspect_ratio(val)
+        self._sync_values()
+
+    def _set_crop(self, val: str) -> None:
+        self.engine.set_crop(val)
+        self._sync_values()
+
     def _toggle_deint(self) -> None:
         self.engine.toggle_deinterlace()
         self._sync_values()
@@ -447,27 +556,31 @@ class SettingsPopup(_BasePopup):
         self.engine.toggle_hwdec()
         self._sync_values()
 
-    def _on_device_changed(self) -> None:
-        dev = self._dev_combo.currentData()
-        if dev:
-            self.engine.set_audio_device(str(dev))
-
     def _sync_values(self) -> None:
         delay = float(getattr(self.engine.mpv, "audio_delay", 0.0) or 0.0)
         self._adelay_val.setText(f"{delay:+.2f}s")
+
         cur_spd = float(getattr(self.engine.mpv, "speed", 1.0) or 1.0)
         for spd, btn in self._speed_btns.items():
             btn.setProperty("active", abs(cur_spd - spd) < 0.01)
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+            _repolish(btn)
+
+        cur_aspect = str(getattr(self.engine.mpv, "video_aspect_override", "-1") or "-1")
+        for val, btn in self._aspect_btns.items():
+            btn.setProperty("active", cur_aspect == val)
+            _repolish(btn)
+
+        cur_crop = str(getattr(self.engine.mpv, "video_crop", "") or "")
+        for val, btn in self._crop_btns.items():
+            btn.setProperty("active", cur_crop == val)
+            _repolish(btn)
 
         self._boost_btn.setProperty("active", self.engine.volume_boost_enabled)
         self._deint_btn.setProperty("active", bool(getattr(self.engine.mpv, "deinterlace", False)))
         hw = str(getattr(self.engine.mpv, "hwdec", "auto-safe") or "no") != "no"
         self._hw_btn.setProperty("active", hw)
         for b in (self._boost_btn, self._deint_btn, self._hw_btn):
-            b.style().unpolish(b)
-            b.style().polish(b)
+            _repolish(b)
 
     def refresh(self) -> None:
         while self._audio_box.count():
@@ -478,29 +591,29 @@ class SettingsPopup(_BasePopup):
         cur_aid = self.engine.current_audio_id()
         tracks = self.engine.get_audio_tracks()
 
-        off_btn = QPushButton("✓  Disable audio" if cur_aid is None else "    Disable audio")
-        off_btn.setProperty("class", "item")
+        off_btn = _make_btn("✓  Disable audio" if cur_aid is None else "    Disable audio", "item", lambda: (self.engine.set_audio_track(None), self.close_panel()))
         off_btn.setProperty("active", cur_aid is None)
-        off_btn.clicked.connect(lambda: (self.engine.set_audio_track(None), self.hide()))
         self._audio_box.addWidget(off_btn)
 
         for track in tracks:
             active = track.track_id == cur_aid
             prefix = "✓  " if active else "    "
-            btn = QPushButton(prefix + track.display_label)
-            btn.setProperty("class", "item")
+            btn = _make_btn(prefix + track.display_label, "item", lambda _=False, tid=track.track_id: (self.engine.set_audio_track(tid), self.close_panel()))
             btn.setProperty("active", active)
-            btn.clicked.connect(lambda _=False, tid=track.track_id: (self.engine.set_audio_track(tid), self.hide()))
             self._audio_box.addWidget(btn)
 
-        self._dev_combo.blockSignals(True)
-        self._dev_combo.clear()
+        while self._dev_box.count():
+            item = self._dev_box.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
         cur_dev = str(getattr(self.engine.mpv, "audio_device", "auto") or "auto")
         for name, desc in self.engine.get_audio_devices():
-            self._dev_combo.addItem(desc, name)
-            if name == cur_dev:
-                self._dev_combo.setCurrentIndex(self._dev_combo.count() - 1)
-        self._dev_combo.blockSignals(False)
+            active = name == cur_dev
+            btn = _make_btn(("✓  " if active else "    ") + desc, "item", lambda _=False, n=name: (self.engine.set_audio_device(n), self.refresh()))
+            btn.setProperty("active", active)
+            self._dev_box.addWidget(btn)
+
         self._sync_values()
 
 
@@ -516,27 +629,27 @@ class ResumeBanner(QFrame):
         self.setStyleSheet(
             """
             QFrame {
-                background-color: rgba(18, 21, 28, 232);
-                border: 1px solid rgba(255, 255, 255, 36);
+                background-color: rgba(16, 19, 27, 240);
+                border: 1px solid rgba(255, 255, 255, 42);
                 border-radius: 12px;
             }
             QLabel {
-                color: rgba(242, 245, 250, 235);
+                color: rgba(242, 245, 250, 240);
                 font-size: 12.5px;
                 border: none;
                 background: transparent;
             }
             QPushButton {
-                background-color: rgba(255, 255, 255, 26);
+                background-color: rgba(255, 255, 255, 28);
                 color: #F2F5FA;
-                border: 1px solid rgba(255, 255, 255, 32);
+                border: 1px solid rgba(255, 255, 255, 36);
                 border-radius: 7px;
                 padding: 5px 12px;
                 font-size: 12px;
                 font-weight: 500;
             }
             QPushButton:hover {
-                background-color: rgba(255, 255, 255, 50);
+                background-color: rgba(255, 255, 255, 52);
             }
             """
         )
@@ -550,6 +663,10 @@ class ResumeBanner(QFrame):
         self._start_btn = QPushButton("Start over", self)
         self._close_btn = QPushButton("×", self)
         self._close_btn.setFixedWidth(28)
+
+        for b in (self._resume_btn, self._start_btn, self._close_btn):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self._resume_btn.clicked.connect(self._on_resume)
         self._start_btn.clicked.connect(self._on_restart)
@@ -583,15 +700,15 @@ class InfoListDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
-        self.setMinimumWidth(380)
+        self.setMinimumWidth(400)
         self.setStyleSheet(
             """
             QDialog {
-                background-color: #14171F;
+                background-color: #12151E;
                 color: #ECEFF4;
             }
             QLabel.key {
-                color: rgba(255, 255, 255, 145);
+                color: rgba(255, 255, 255, 150);
                 font-size: 12px;
                 font-weight: 600;
             }
@@ -602,12 +719,12 @@ class InfoListDialog(QDialog):
             QPushButton {
                 background-color: rgba(255, 255, 255, 24);
                 color: #F2F5FA;
-                border: 1px solid rgba(255, 255, 255, 34);
+                border: 1px solid rgba(255, 255, 255, 36);
                 border-radius: 8px;
                 padding: 6px 18px;
             }
             QPushButton:hover {
-                background-color: rgba(255, 255, 255, 42);
+                background-color: rgba(255, 255, 255, 44);
             }
             """
         )

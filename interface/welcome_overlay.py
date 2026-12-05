@@ -59,6 +59,7 @@ class WelcomeOverlay(QWidget):
         )
 
         open_btn = QPushButton("Open Video File", card)
+        open_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         open_btn.setStyleSheet(
             """
@@ -93,6 +94,7 @@ class WelcomeOverlay(QWidget):
             "color: rgba(255, 255, 255, 115); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px;"
         )
         clear_btn = QPushButton("Clear")
+        clear_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         clear_btn.setStyleSheet(
             "QPushButton { color: rgba(255,255,255,130); background: transparent; border: none; font-size: 11px; }"
@@ -121,6 +123,7 @@ class WelcomeOverlay(QWidget):
         for entry in entries[:5]:
             pos_str = format_timestamp(entry.position_sec)
             btn = QPushButton(f"{entry.title}   •   {pos_str}")
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(entry.path)
             btn.setStyleSheet(

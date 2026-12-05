@@ -17,5 +17,6 @@ You do **not** need to install PySide6, libmpv, or FFmpeg on your PC:
 
 1. Create a new repository on GitHub and push this `NOVA` folder to `main`.
 2. Open the **Actions** tab in your GitHub repository — the **Build NOVA Windows App** workflow will run automatically (or click **Run workflow**).
-3. When it finishes, download the **`NOVA-Windows-x64`** artifact (contains standalone `NOVA.exe`) and double-click it to run.
-4. *(Optional)* Push a version tag like `git tag v1.0.0 && git push origin v1.0.0` to automatically attach `NOVA.exe` to a GitHub Release.
+3. When it finishes, download the **`NOVA-Windows-x64`** artifact (unzip it — it contains **`NOVA.exe`** and **`Uninstall-NOVA.bat`**) and double-click **`NOVA.exe`** to run.
+4. *(Optional)* To remove NOVA and all its settings, history, temp caches, and registry entries later, double-click **`Uninstall-NOVA.bat`** in the same folder.
+5. *(Optional)* Push a version tag like `git tag v1.0.0 && git push origin v1.0.0` to automatically attach `NOVA-Windows-x64.zip` and `NOVA.exe` to a GitHub Release.

@@ -1,12 +1,41 @@
-"""Minimal top overlay bar with filename, Open button, PiP, and window controls."""
+"""Minimal top overlay bar with ambient accent indicator, filename, Open, PiP, and window controls."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter
+from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QRadialGradient
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
+from core.ambient import DEFAULT_AMBIENT_RGB, RGBColor
 from interface.icons import make_icon
+
+
+class _AmbientDot(QWidget):
+    """Subtle glowing dot synced to the scene's ambient color."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(16, 16)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._ambient = RGBColor(*DEFAULT_AMBIENT_RGB)
+
+    def set_ambient_color(self, color: RGBColor) -> None:
+        self._ambient = color
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c = QPointF(self.width() / 2.0, self.height() / 2.0)
+        amb = QColor(self._ambient.r, self._ambient.g, self._ambient.b)
+        halo = QRadialGradient(c, 8.0)
+        halo.setColorAt(0.0, QColor(amb.red(), amb.green(), amb.blue(), 190))
+        halo.setColorAt(1.0, QColor(amb.red(), amb.green(), amb.blue(), 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(c, 8.0, 8.0)
+        p.setBrush(amb.lighter(120))
+        p.drawEllipse(c, 3.2, 3.2)
 
 
 class TopOverlayBar(QWidget):
@@ -20,25 +49,25 @@ class TopOverlayBar(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(54)
+        self.setFixedHeight(48)
         self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._drag_origin = None
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 10, 14, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 8, 12, 8)
+        layout.setSpacing(8)
 
-        self._file_icon = QLabel(self)
-        self._file_icon.setPixmap(make_icon("file", "#E8ECF2", 20).pixmap(20, 20))
-        self._file_icon.setFixedSize(22, 22)
+        self._dot = _AmbientDot(self)
 
         self._title_label = QLabel("NOVA", self)
         self._title_label.setStyleSheet(
-            "color: rgba(242, 245, 250, 0.92); font-size: 14px; font-weight: 500; background: transparent;"
+            "color: rgba(242, 245, 250, 0.92); font-size: 13.5px; font-weight: 500; background: transparent;"
         )
 
         self._open_btn = QPushButton(" Open", self)
-        self._open_btn.setIcon(make_icon("open", "#E8ECF2", 16))
+        self._open_btn.setIcon(make_icon("open", "#E8ECF2", 15))
+        self._open_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._open_btn.setStyleSheet(
             """
@@ -46,21 +75,21 @@ class TopOverlayBar(QWidget):
                 background-color: rgba(255, 255, 255, 0.10);
                 color: rgba(242, 245, 250, 0.92);
                 border: 1px solid rgba(255, 255, 255, 0.16);
-                border-radius: 13px;
-                padding: 4px 12px;
+                border-radius: 12px;
+                padding: 4px 11px;
                 font-size: 12px;
                 font-weight: 500;
             }
             QPushButton:hover {
-                background-color: rgba(255, 255, 255, 0.20);
+                background-color: rgba(255, 255, 255, 0.22);
             }
             """
         )
         self._open_btn.clicked.connect(self.open_clicked)
 
-        layout.addWidget(self._file_icon)
+        layout.addWidget(self._dot)
         layout.addWidget(self._title_label)
-        layout.addSpacing(6)
+        layout.addSpacing(4)
         layout.addWidget(self._open_btn)
         layout.addStretch(1)
 
@@ -82,6 +111,7 @@ class TopOverlayBar(QWidget):
         btn.setIcon(make_icon(icon_name, "#E8ECF2", 16))
         btn.setToolTip(tooltip)
         btn.setFixedSize(32, 28)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         hover_bg = "rgba(220, 68, 68, 0.78)" if danger else "rgba(255, 255, 255, 0.14)"
         btn.setStyleSheet(
@@ -98,6 +128,9 @@ class TopOverlayBar(QWidget):
         )
         return btn
 
+    def set_ambient_color(self, color: RGBColor) -> None:
+        self._dot.set_ambient_color(color)
+
     def set_title(self, title: str | None) -> None:
         self._title_label.setText(title if title else "NOVA")
 
@@ -113,8 +146,8 @@ class TopOverlayBar(QWidget):
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         grad = QLinearGradient(0, 0, 0, self.height())
-        grad.setColorAt(0.0, QColor(8, 10, 14, 190))
-        grad.setColorAt(1.0, QColor(8, 10, 14, 0))
+        grad.setColorAt(0.0, QColor(6, 8, 12, 125))
+        grad.setColorAt(1.0, QColor(6, 8, 12, 0))
         p.fillRect(self.rect(), grad)
 
     def mousePressEvent(self, event) -> None:

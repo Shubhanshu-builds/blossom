@@ -21,11 +21,12 @@ from utils.time_format import format_timestamp
 class AmbientVolumeSlider(QWidget):
     """Compact horizontal volume slider painted with the live ambient color."""
 
-    volume_changed = Signal(float)  # 0..100 or 0..150
+    volume_changed = Signal(float)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFixedSize(92, 24)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._value = 100.0
         self._max_val = 100.0
@@ -104,27 +105,24 @@ class AmbientPlayButton(QPushButton):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFixedSize(48, 48)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFlat(True)
         self._paused = True
         self._hovered = False
         self._ambient = RGBColor(*DEFAULT_AMBIENT_RGB)
-        self._update_icon()
+        self._play_pm = make_icon("play", "#FFFFFF", 20).pixmap(20, 20)
+        self._pause_pm = make_icon("pause", "#FFFFFF", 20).pixmap(20, 20)
 
     def set_ambient_color(self, color: RGBColor) -> None:
         self._ambient = color
         self.update()
 
     def set_paused(self, paused: bool) -> None:
-        if self._paused != paused:
-            self._paused = paused
-            self._update_icon()
-            self.update()
-
-    def _update_icon(self) -> None:
-        icon_name = "play" if self._paused else "pause"
-        self.setIcon(make_icon(icon_name, "#FFFFFF", 22))
-        self.setIconSize(self.size() * 0.46)
+        paused_bool = bool(paused)
+        if self._paused != paused_bool:
+            self._paused = paused_bool
+        self.update()
 
     def enterEvent(self, event) -> None:
         self._hovered = True
@@ -136,14 +134,13 @@ class AmbientPlayButton(QPushButton):
         self.update()
         super().leaveEvent(event)
 
-    def paintEvent(self, event) -> None:
+    def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         center = QPointF(self.width() / 2.0, self.height() / 2.0)
         amb = QColor(self._ambient.r, self._ambient.g, self._ambient.b)
 
-        # Soft ambient halo around circular button
         halo_r = 24.0
         halo = QRadialGradient(center, halo_r)
         halo.setColorAt(0.45, QColor(amb.red(), amb.green(), amb.blue(), 110 if self._hovered else 72))
@@ -152,23 +149,21 @@ class AmbientPlayButton(QPushButton):
         p.setBrush(halo)
         p.drawEllipse(center, halo_r, halo_r)
 
-        # Frosted inner disc
         btn_r = 18.5
-        bg_alpha = 92 if self._hovered else 64
+        bg_alpha = 96 if self._hovered else 66
         p.setBrush(QColor(255, 255, 255, bg_alpha))
         p.setPen(QPen(QColor(amb.red(), amb.green(), amb.blue(), 190 if self._hovered else 145), 1.4))
         p.drawEllipse(center, btn_r, btn_r)
 
-        # Draw centered icon
-        icon = self.icon()
-        pm = icon.pixmap(20, 20)
-        x = int(center.x() - pm.width() / (2 * pm.devicePixelRatio()))
-        y = int(center.y() - pm.height() / (2 * pm.devicePixelRatio()))
+        pm = self._play_pm if self._paused else self._pause_pm
+        dpr = pm.devicePixelRatio() or 1.0
+        x = int(center.x() - pm.width() / (2.0 * dpr))
+        y = int(center.y() - pm.height() / (2.0 * dpr))
         p.drawPixmap(x, y, pm)
 
 
 class BottomControlBar(QWidget):
-    """Minimal translucent bottom control dock with dark vignette backdrop."""
+    """Minimal translucent bottom control dock with soft dark vignette backdrop."""
 
     prev_clicked = Signal()
     back10_clicked = Signal()
@@ -184,13 +179,15 @@ class BottomControlBar(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
-        self.setFixedHeight(106)
+        self.setFixedHeight(98)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 14, 20, 14)
+        root.setContentsMargins(18, 10, 18, 12)
         root.setSpacing(6)
 
         self.seek_bar = AmbientSeekBar(self)
+        self.seek_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         root.addWidget(self.seek_bar)
 
         row = QHBoxLayout()
@@ -198,22 +195,26 @@ class BottomControlBar(QWidget):
         row.setSpacing(8)
 
         # Left: timestamp + optional speed / A-B badges
-        left_box = QHBoxLayout()
+        left_wrap = QWidget(self)
+        left_wrap.setStyleSheet("background: transparent;")
+        left_box = QHBoxLayout(left_wrap)
+        left_box.setContentsMargins(0, 0, 0, 0)
         left_box.setSpacing(8)
-        self._time_label = QLabel("00:00:00 / 00:00:00", self)
+
+        self._time_label = QLabel("00:00:00 / 00:00:00", left_wrap)
         self._time_label.setStyleSheet(
-            "color: rgba(242, 244, 248, 0.90); font-size: 13px; font-weight: 500; background: transparent;"
+            "color: rgba(242, 244, 248, 0.92); font-size: 13px; font-weight: 500; background: transparent;"
         )
-        self._speed_badge = QLabel("", self)
+        self._speed_badge = QLabel("", left_wrap)
         self._speed_badge.setStyleSheet(
-            "color: rgba(255, 255, 255, 0.85); background-color: rgba(255, 255, 255, 0.14);"
+            "color: rgba(255, 255, 255, 0.90); background-color: rgba(255, 255, 255, 0.16);"
             "border-radius: 8px; padding: 2px 7px; font-size: 11px; font-weight: 600;"
         )
         self._speed_badge.hide()
 
-        self._ab_badge = QLabel("", self)
+        self._ab_badge = QLabel("", left_wrap)
         self._ab_badge.setStyleSheet(
-            "color: rgba(255, 240, 210, 0.95); background-color: rgba(255, 255, 255, 0.16);"
+            "color: rgba(255, 240, 210, 0.95); background-color: rgba(255, 255, 255, 0.18);"
             "border-radius: 8px; padding: 2px 7px; font-size: 11px; font-weight: 600;"
         )
         self._ab_badge.hide()
@@ -221,14 +222,15 @@ class BottomControlBar(QWidget):
         left_box.addWidget(self._time_label)
         left_box.addWidget(self._speed_badge)
         left_box.addWidget(self._ab_badge)
+        left_box.addStretch(1)
 
         # Center: transport controls
         center_box = QHBoxLayout()
         center_box.setSpacing(10)
         self._prev_btn = self._make_icon_btn("prev", "Previous chapter / Restart", 20)
-        self._back10_btn = self._make_icon_btn("back10", "Back 10s", 22)
+        self._back10_btn = self._make_icon_btn("back10", "Back 10s (Left)", 22)
         self._play_btn = AmbientPlayButton(self)
-        self._fwd10_btn = self._make_icon_btn("fwd10", "Forward 10s", 22)
+        self._fwd10_btn = self._make_icon_btn("fwd10", "Forward 10s (Right)", 22)
         self._next_btn = self._make_icon_btn("next", "Next chapter / Frame step", 20)
 
         self._prev_btn.clicked.connect(self.prev_clicked)
@@ -244,10 +246,15 @@ class BottomControlBar(QWidget):
         center_box.addWidget(self._next_btn)
 
         # Right: volume + CC + settings + fullscreen
-        right_box = QHBoxLayout()
+        right_wrap = QWidget(self)
+        right_wrap.setStyleSheet("background: transparent;")
+        right_box = QHBoxLayout(right_wrap)
+        right_box.setContentsMargins(0, 0, 0, 0)
         right_box.setSpacing(6)
+        right_box.addStretch(1)
+
         self._mute_btn = self._make_icon_btn("volume", "Mute (M)", 20)
-        self.volume_slider = AmbientVolumeSlider(self)
+        self.volume_slider = AmbientVolumeSlider(right_wrap)
         self.cc_btn = self._make_icon_btn("cc", "Subtitles (V)", 22)
         self.settings_btn = self._make_icon_btn("settings", "Audio, Speed & Video Settings", 20)
         self._fs_btn = self._make_icon_btn("fullscreen", "Fullscreen (F)", 20)
@@ -265,14 +272,8 @@ class BottomControlBar(QWidget):
         right_box.addWidget(self.settings_btn)
         right_box.addWidget(self._fs_btn)
 
-        # Balanced 3-column layout so transport stays centered
-        row.addLayout(left_box, 1)
+        row.addWidget(left_wrap, 1)
         row.addLayout(center_box, 0)
-        right_wrap = QWidget(self)
-        right_wrap_layout = QHBoxLayout(right_wrap)
-        right_wrap_layout.setContentsMargins(0, 0, 0, 0)
-        right_wrap_layout.addStretch(1)
-        right_wrap_layout.addLayout(right_box)
         row.addWidget(right_wrap, 1)
 
         root.addLayout(row)
@@ -285,6 +286,7 @@ class BottomControlBar(QWidget):
         btn.setIcon(make_icon(icon_name, "#ECF0F5", size))
         btn.setIconSize(QSize(size, size))
         btn.setFixedSize(34, 34)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setToolTip(tooltip)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setStyleSheet(
@@ -295,7 +297,7 @@ class BottomControlBar(QWidget):
                 border-radius: 17px;
             }
             QPushButton:hover {
-                background-color: rgba(255, 255, 255, 0.14);
+                background-color: rgba(255, 255, 255, 0.16);
             }
             """
         )
@@ -347,6 +349,6 @@ class BottomControlBar(QWidget):
         p = QPainter(self)
         grad = QLinearGradient(0, 0, 0, self.height())
         grad.setColorAt(0.0, QColor(6, 8, 12, 0))
-        grad.setColorAt(0.45, QColor(6, 8, 12, 165))
-        grad.setColorAt(1.0, QColor(6, 8, 12, 230))
+        grad.setColorAt(0.45, QColor(6, 8, 12, 95))
+        grad.setColorAt(1.0, QColor(6, 8, 12, 170))
         p.fillRect(self.rect(), grad)

@@ -59,15 +59,25 @@ jobs:
       - name: Build NOVA.exe with PyInstaller
         run: pyinstaller --clean --noconfirm NOVA.spec
 
-      - name: Upload NOVA.exe artifact
+      - name: Assemble package with uninstaller
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist/NOVA-Package" | Out-Null
+          Copy-Item "dist/NOVA.exe" "dist/NOVA-Package/NOVA.exe"
+          Copy-Item "Uninstall-NOVA.bat" "dist/NOVA-Package/Uninstall-NOVA.bat"
+          Compress-Archive -Path "dist/NOVA-Package/*" -DestinationPath "dist/NOVA-Windows-x64.zip" -Force
+
+      - name: Upload NOVA package artifact
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-Windows-x64
-          path: dist/NOVA.exe
+          path: dist/NOVA-Package/
           if-no-files-found: error
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/NOVA.exe
+          files: |
+            dist/NOVA-Windows-x64.zip
+            dist/NOVA.exe
